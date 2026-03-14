@@ -1,0 +1,11 @@
+applications:
+  - name: mcp-server-postgres
+    path: target/mcp-server-postgres-1.0.0-SNAPSHOT.jar
+    buildpacks:
+      - java_buildpack
+    memory: 1G
+    instances: 1
+    env:
+      JBP_CONFIG_OPEN_JDK_JRE: '{ jre: { version: 21.+ } }'
+    services:
+      - greenplum-db

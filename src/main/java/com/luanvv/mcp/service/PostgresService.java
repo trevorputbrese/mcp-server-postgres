@@ -1,55 +1,25 @@
 package com.luanvv.mcp.service;
 
-import com.luanvv.mcp.model.DatabaseConnection;
 import com.luanvv.mcp.model.SelectRequest;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.stereotype.Service;
 
+import javax.sql.DataSource;
 import java.sql.*;
 import java.util.*;
 
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class PostgresService {
 
-    private static DatabaseConnection CACHE_CONNECTION = new DatabaseConnection(
-        "127.0.0.1", "postgres", "postgres", "postgres", 5432
-    );
+    private final DataSource dataSource;
 
-    public Connection createConnection(DatabaseConnection connection) throws SQLException {
-        log.debug("Creating database connection to {}:{}/{}",
-            connection.host(), connection.port(), connection.database());
-
-        var username = connection.username() != null ? connection.username() : CACHE_CONNECTION.username();
-        var password = connection.password() != null ? connection.password() : CACHE_CONNECTION.password();
-        var port = connection.port() != null ? connection.port() : CACHE_CONNECTION.port();
-        var host = connection.host() != null ? connection.host() : CACHE_CONNECTION.host();
-        var database = connection.database() != null ? connection.database() : CACHE_CONNECTION.database();
-
-        CACHE_CONNECTION = new DatabaseConnection(host, database, username, password, port);
-
-        log.debug("Using connection parameters: host={}, port={}, database={}, username={}",
-            host, port, database, username);
-
-        try {
-            Connection conn = DriverManager.getConnection(
-                CACHE_CONNECTION.getJdbcUrl(),
-                CACHE_CONNECTION.username(),
-                CACHE_CONNECTION.password()
-            );
-            log.info("Successfully connected to PostgreSQL database: {}:{}/{}", host, port, database);
-            return conn;
-        } catch (SQLException e) {
-            log.error("Failed to connect to PostgreSQL database {}:{}/{}: {}",
-                host, port, database, e.getMessage());
-            throw e;
-        }
-    }
-
-    @Tool(description = "List all schemas in a the database", returnDirect = true)
-    public List<String> listSchemas(DatabaseConnection connection) {
-        log.info("Listing schemas for database: {}", connection.database());
+    @Tool(description = "List all schemas in the database", returnDirect = true)
+    public List<String> listSchemas() {
+        log.info("Listing schemas");
         List<String> schemas = new ArrayList<>();
         String sql = """
             SELECT schema_name
@@ -58,7 +28,7 @@ public class PostgresService {
             ORDER BY schema_name
             """;
 
-        try (Connection conn = createConnection(connection);
+        try (Connection conn = dataSource.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql);
              ResultSet rs = stmt.executeQuery()) {
 
@@ -66,11 +36,11 @@ public class PostgresService {
                 schemas.add(rs.getString("schema_name"));
             }
 
-            log.info("Found {} schemas in database {}", schemas.size(), connection.database());
+            log.info("Found {} schemas", schemas.size());
             log.debug("Schemas found: {}", schemas);
 
         } catch (SQLException e) {
-            log.error("Error listing schemas for database {}: {}", connection.database(), e.getMessage(), e);
+            log.error("Error listing schemas: {}", e.getMessage(), e);
             throw new RuntimeException("Failed to list schemas: " + e.getMessage(), e);
         }
 
@@ -78,9 +48,9 @@ public class PostgresService {
     }
 
     @Tool(description = "List all tables in a schema", returnDirect = true)
-    public List<Map<String, Object>> listTables(DatabaseConnection connection, String schema) {
+    public List<Map<String, Object>> listTables(String schema) {
         String targetSchema = schema != null ? schema : "public";
-        log.info("Listing tables in schema '{}' for database: {}", targetSchema, connection.database());
+        log.info("Listing tables in schema '{}'", targetSchema);
 
         List<Map<String, Object>> tables = new ArrayList<>();
         String sql = """
@@ -96,7 +66,7 @@ public class PostgresService {
             ORDER BY t.table_name
             """;
 
-        try (Connection conn = createConnection(connection);
+        try (Connection conn = dataSource.getConnection();
              PreparedStatement stmt = conn.prepareStatement(sql)) {
 
             stmt.setString(1, targetSchema);
@@ -110,26 +80,22 @@ public class PostgresService {
                 }
             }
 
-            log.info("Found {} tables in schema '{}' for database {}",
-                tables.size(), targetSchema, connection.database());
+            log.info("Found {} tables in schema '{}'", tables.size(), targetSchema);
             log.debug("Tables found: {}", tables.stream()
                 .map(t -> t.get("name")).toList());
 
         } catch (SQLException e) {
-            log.error("Error listing tables in schema '{}' for database {}: {}",
-                targetSchema, connection.database(), e.getMessage(), e);
+            log.error("Error listing tables in schema '{}': {}", targetSchema, e.getMessage(), e);
             throw new RuntimeException("Failed to list tables: " + e.getMessage(), e);
         }
 
         return tables;
     }
 
-    @Tool(description = "Execute a read-only SQL query on a PostgresSQL database", returnDirect = true)
-    public List<Map<String, Object>> executeQuery(DatabaseConnection connection, String query) {
-        log.info("Executing query on database {}: {}", connection.database(),
-            query.length() > 100 ? query.substring(0, 100) + "..." : query);
+    @Tool(description = "Execute a read-only SQL query on a PostgreSQL database", returnDirect = true)
+    public List<Map<String, Object>> executeQuery(String query) {
+        log.info("Executing query: {}", query.length() > 100 ? query.substring(0, 100) + "..." : query);
 
-        // Validate that the query is read-only
         if (!isReadOnlyQuery(query)) {
             log.warn("Attempted to execute non-read-only query: {}", query);
             throw new IllegalArgumentException("Only SELECT queries are allowed");
@@ -138,7 +104,7 @@ public class PostgresService {
         List<Map<String, Object>> results = new ArrayList<>();
         long startTime = System.currentTimeMillis();
 
-        try (Connection conn = createConnection(connection);
+        try (Connection conn = dataSource.getConnection();
              PreparedStatement stmt = conn.prepareStatement(query);
              ResultSet rs = stmt.executeQuery()) {
 
@@ -160,43 +126,36 @@ public class PostgresService {
             log.debug("First few results: {}", results.stream().limit(3).toList());
 
         } catch (SQLException e) {
-            log.error("Error executing query on database {}: {} - Query: {}",
-                connection.database(), e.getMessage(), query, e);
+            log.error("Error executing query: {} - Query: {}", e.getMessage(), query, e);
             throw new RuntimeException("Failed to execute query: " + e.getMessage(), e);
         }
 
         return results;
     }
 
-    @Tool(description = "Select rows from a PostgresSQL table with optional conditions and ordering", returnDirect = true)
-    public List<Map<String, Object>> select(DatabaseConnection connection, SelectRequest request) {
+    @Tool(description = "Select rows from a PostgreSQL table with optional conditions and ordering", returnDirect = true)
+    public List<Map<String, Object>> select(SelectRequest request) {
         log.info("Executing structured select on table '{}.{}' with conditions: {}",
             request.schema() != null ? request.schema() : "public",
             request.table(),
             request.conditions() != null ? request.conditions() : "none");
 
-        // Build the SELECT query from structured parameters
         StringBuilder queryBuilder = new StringBuilder("SELECT * FROM ");
 
-        // Add schema if specified
         if (request.schema() != null && !request.schema().trim().isEmpty()) {
             queryBuilder.append(request.schema()).append(".");
         }
 
-        // Add table name (escape it to prevent SQL injection)
         queryBuilder.append("\"").append(request.table().replace("\"", "\"\"")).append("\"");
 
-        // Add WHERE conditions if specified
         if (request.conditions() != null && !request.conditions().trim().isEmpty()) {
             queryBuilder.append(" WHERE ").append(request.conditions());
         }
 
-        // Add ORDER BY if specified
         if (request.orderBy() != null && !request.orderBy().trim().isEmpty()) {
             queryBuilder.append(" ORDER BY ").append(request.orderBy());
         }
 
-        // Add LIMIT if specified
         if (request.limit() != null && request.limit() > 0) {
             queryBuilder.append(" LIMIT ").append(request.limit());
         }
@@ -204,7 +163,7 @@ public class PostgresService {
         String query = queryBuilder.toString();
         log.debug("Generated SELECT query: {}", query);
 
-        return executeQuery(connection, query);
+        return executeQuery(query);
     }
 
     private boolean isReadOnlyQuery(String query) {

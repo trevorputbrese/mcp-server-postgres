@@ -2,12 +2,22 @@ spring:
   application:
     name: mcp-server-postgres
   
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:5432/postgres
+    username: postgres
+    password: your_password
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: none
+
   ai:
     mcp:
       server:
         enabled: true
-        protocol:  STREAMABLE
-        
+        protocol: STREAMABLE
+
 logging:
   level:
     root: INFO

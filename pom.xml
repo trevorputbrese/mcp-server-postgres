@@ -46,6 +46,13 @@
             <artifactId>spring-web</artifactId>
         </dependency>
 
+        <!-- Cloud Foundry Environment -->
+        <dependency>
+            <groupId>io.pivotal.cfenv</groupId>
+            <artifactId>java-cfenv-boot</artifactId>
+            <version>3.2.0</version>
+        </dependency>
+
         <!-- PostgreSQL Driver -->
         <dependency>
             <groupId>org.postgresql</groupId>
